@@ -11,6 +11,12 @@ from app.tutor import Tutor
 app = FastAPI(title="AI Tutor")
 tutor = Tutor()
 
+try:  # строим индекс похожих задач заранее, а не на первом запросе
+    from app.diagnose import _index
+    _index()
+except Exception:  # noqa: BLE001
+    pass
+
 
 class TutorRequest(BaseModel):
     id: str | int | None = None

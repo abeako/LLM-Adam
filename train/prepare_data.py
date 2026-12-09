@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import random
 import sys
 from pathlib import Path
@@ -21,7 +22,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app.leak import leaks_answer  # noqa: E402
+from app.diagnose import card  # noqa: E402
 from app.prompting import build_messages, student_is_correct  # noqa: E402
+
+USE_CARD = os.getenv("TUTOR_CARD", "1") == "1"
+SIMILAR_SHARE = 0.7  # в 30% примеров прячем «похожую ошибку», чтобы модель думала сама
+_rng = random.Random(7)
 
 SEED = 42
 HOLDOUT_TOPICS = {  # по одной теме на предмет; не попадают в обучение
@@ -50,7 +56,12 @@ def to_example(row: dict) -> dict | None:
     text = " ".join([answer["diagnosis"], *steps, answer["check_question"]])
     if not student_is_correct(row) and leaks_answer(text, row["correct_answer"], row["task"]):
         return None
-    msgs = build_messages(row)
+    c = ""
+    if USE_CARD:
+        holdout = row.get("topic") in HOLDOUT_TOPICS.values()
+        c = card(row, use_similar=holdout or _rng.random() < SIMILAR_SHARE,
+                 skip_topic=row.get("topic") if holdout else None)
+    msgs = build_messages(row, c)
     msgs.append({"role": "assistant", "content": json.dumps(answer, ensure_ascii=False)})
     return {"messages": msgs, "language": row["language"], "subject": row["subject"],
             "topic": row.get("topic", ""), "id": row.get("id", "")}

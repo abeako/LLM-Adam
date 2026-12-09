@@ -65,8 +65,15 @@ def load_fewshot(path: Path | None = None, k: int = 2) -> list[dict]:
     return picked
 
 
-def user_message(row: dict) -> str:
-    return prompting.user_message(row)
+USE_CARD = os.getenv("TUTOR_CARD", "1") == "1"
+
+
+def user_message(row: dict, with_card: bool = False) -> str:
+    c = ""
+    if with_card and USE_CARD:
+        from app.diagnose import card
+        c = card(row)
+    return prompting.user_message(row, c)
 
 
 def reference_json(row: dict) -> str:
@@ -82,7 +89,7 @@ def build_messages(row: dict, fewshot: list[dict]) -> list[dict]:
     for ex in fewshot:
         messages.append({"role": "user", "content": user_message(ex)})
         messages.append({"role": "assistant", "content": reference_json(ex)})
-    messages.append({"role": "user", "content": user_message(row)})
+    messages.append({"role": "user", "content": user_message(row, with_card=True)})
     return messages
 
 
