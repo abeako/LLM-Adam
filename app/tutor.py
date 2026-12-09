@@ -219,13 +219,19 @@ class Tutor:
         self.fewshot = load_fewshot(k=k)
 
     def answer(self, row: dict) -> tuple[TutorAnswer | None, str]:
-        """Возвращает (ответ, сырой текст модели). Никогда не падает и не возвращает None.
+        ans, raw, _ = self.answer_with_info(row)
+        return ans, raw
+
+    def answer_with_info(self, row: dict) -> tuple[TutorAnswer, str, dict]:
+        """Возвращает (ответ, сырой текст модели, что сделала защита). Никогда не падает.
 
         1) генерация; 2) проверка формата, языка, утечки; 3) одна повторная попытка,
         если есть время; 4) починка кодом; 5) безопасный шаблон.
         """
         start, raw, best = time.monotonic(), "", None
+        info = {"attempts": 0, "first_problems": None, "status": "ok"}
         for attempt in range(2):
+            info["attempts"] = attempt + 1
             try:
                 req = dict(row, _temperature=0 if attempt == 0 else 0.4)
                 raw = self.backend.generate(req, self.fewshot)
@@ -233,12 +239,23 @@ class Tutor:
                 data = parsed.to_dict() if parsed else None
             except Exception as exc:  # сеть, таймаут, что угодно: сервис не падает
                 raw, data = f"ERROR: {exc}", None
-            if data is not None and not problems(data, row):
+            probs = ["format"] if data is None else problems(data, row)
+            if info["first_problems"] is None:
+                info["first_problems"] = probs
+            if not probs:
                 best = data
                 break
             if data is not None and best is None:
                 best = data
             if time.monotonic() - start > float(os.getenv("RETRY_BUDGET_S", "9")):
                 break
-        final = repair(best, row) if best is not None else fallback(row)
-        return TutorAnswer(final["diagnosis"], final["hint_steps"], final["check_question"]), raw
+        if best is None:
+            final, info["status"] = fallback(row), "fallback"
+        elif problems(best, row):
+            final = repair(best, row)
+            info["status"] = "fallback" if final == fallback(row) else "repaired"
+        else:
+            final = best
+            info["status"] = "ok" if info["attempts"] == 1 else "retried"
+        info["latency"] = round(time.monotonic() - start, 3)
+        return TutorAnswer(final["diagnosis"], final["hint_steps"], final["check_question"]), raw, info

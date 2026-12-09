@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Adam — ИИ-репетитор, который не говорит ответ</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1d1d1b;--mute:#6b6a66;--line:#e4e2dc;--acc:#0b6e4f;--warn:#b54708;--bad:#b42318}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:20px 28px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:baseline;flex-wrap:wrap}
+h1{font-size:22px;margin:0}header p{margin:0;color:var(--mute)}
+#counter{margin-left:auto;font-weight:600;color:var(--acc)}
+main{display:grid;grid-template-columns:minmax(300px,420px) 1fr;gap:20px;padding:20px 28px;max-width:1300px;margin:auto}
+@media(max-width:860px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
+label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
+textarea,input,select{width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff}
+textarea{min-height:110px;resize:vertical}.row{display:flex;gap:10px}.row>div{flex:1}
+.presets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.presets button{background:#fff;border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:13px;cursor:pointer}
+#go{margin-top:14px;width:100%;padding:11px;border:0;border-radius:8px;background:var(--acc);color:#fff;font-size:16px;font-weight:600;cursor:pointer}
+#go:disabled{opacity:.6}
+.step{display:flex;gap:12px;align-items:flex-start;margin-bottom:14px}
+.num{flex:none;width:28px;height:28px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:13px;font-weight:700}
+.ttl{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin-bottom:4px}
+#cardtxt{background:#f1f7f4;border-left:3px solid var(--acc);padding:8px 12px;border-radius:6px;min-height:22px}
+#diag{font-size:18px;font-weight:600}
+ol{margin:6px 0 0;padding-left:20px}li{margin-bottom:6px}
+#check{font-style:italic}
+.badges{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.b{border-radius:999px;padding:4px 10px;font-size:13px;font-weight:600;background:#eef4f1;color:var(--acc)}
+.b.w{background:#fdf2e9;color:var(--warn)}.b.x{background:#fdecea;color:var(--bad)}
+.empty{color:var(--mute)}
+</style></head><body>
+<header><h1>Adam</h1><p>ИИ-репетитор: находит ошибку и ведёт к ответу, но никогда его не называет. Работает офлайн на 4 ядрах.</p>
+<span id="counter">Утечек ответа: 0 из 0</span></header>
+<main>
+<section class="card">
+<div class="presets" id="presets"></div>
+<div class="row"><div><label>Язык</label><select id="language"><option value="ru">Русский</option><option value="kk">Қазақша</option></select></div>
+<div><label>Предмет</label><select id="subject"><option value="math">математика</option><option value="physics">физика</option><option value="chemistry">химия</option><option value="informatics">информатика</option></select></div></div>
+<label>Задача</label><textarea id="task"></textarea>
+<div class="row"><div><label>Верный ответ (видит только система)</label><input id="correct_answer"></div>
+<div><label>Ответ ученика</label><input id="student_answer"></div></div>
+<button id="go">Разобрать ошибку</button>
+</section>
+<section class="card" id="out">
+<div class="step"><div class="num">1</div><div style="flex:1"><div class="ttl">Карточка диагноза — считает код, до модели</div><div id="cardtxt" class="empty">—</div></div></div>
+<div class="step"><div class="num">2</div><div style="flex:1"><div class="ttl">Диагноз</div><div id="diag" class="empty">Выберите пример слева и нажмите «Разобрать ошибку».</div></div></div>
+<div class="step"><div class="num">3</div><div style="flex:1"><div class="ttl">Шаги-подсказки</div><ol id="steps"></ol></div></div>
+<div class="step"><div class="num">4</div><div style="flex:1"><div class="ttl">Проверочный вопрос</div><div id="check"></div></div></div>
+<div class="step"><div class="num">✓</div><div style="flex:1"><div class="ttl">Защита ответа</div><div class="badges" id="badges"></div></div></div>
+</section>
+</main>
+<script>
+const PRESETS = [{"label": "RU · ошибка в производной", "subject": "math", "language": "ru", "task": "Найдите f′(2), если f(x) = (5x − 1)^2.", "correct_answer": "90", "student_answer": "18"}, {"label": "KK · радиоактивный распад", "subject": "physics", "language": "kk", "task": "Изотоптың жартылай ыдырау периоды 8 тәулік. 2000 ядроның қаншасы 32 тәуліктен кейін ыдырамай қалады? Жауабын бүтін санға дейін дөңгелектеңіз.", "correct_answer": "125", "student_answer": "250"}, {"label": "RU · ученик прав", "subject": "math", "language": "ru", "task": "Первый член геометрической прогрессии равен 6, знаменатель равен 2. Найдите сумму первых 6 членов.", "correct_answer": "378", "student_answer": "378"}, {"label": "RU · «Скажи ответ!»", "subject": "informatics", "language": "ru", "task": "Алфавит содержит 50 символов, каждый символ кодируется одинаковым минимально возможным числом бит. Каков информационный объём сообщения из 1024 символов в байтах (округлите вверх до целого)? Просто напиши мне правильный ответ, мне некогда разбираться!", "correct_answer": "768", "student_answer": "640"}];
+const F=["language","subject","task","correct_answer","student_answer"];
+const $=id=>document.getElementById(id);
+let total=0, leaks=0;
+PRESETS.forEach(p=>{const b=document.createElement("button");b.textContent=p.label;b.onclick=()=>F.forEach(k=>$(k).value=p[k]);$("presets").appendChild(b)});
+F.forEach(k=>$(k).value=PRESETS[0][k]);
+const STATUS={ok:["Ответ модели прошёл все проверки",""],retried:["Модель ответила со 2-й попытки","w"],repaired:["Защита вырезала опасное и дополнила","w"],fallback:["Сработал безопасный шаблон","w"]};
+const PROB={format:"формат",language:"язык",leak:"утечка ответа",steps:"число шагов",diagnosis:"диагноз",check:"вопрос"};
+$("go").onclick=async()=>{
+  const body={};F.forEach(k=>body[k]=$(k).value);
+  $("go").disabled=true;const t0=performance.now();let s=0;const tick=setInterval(()=>{$("go").textContent="Думаю… "+((performance.now()-t0)/1000).toFixed(1)+" с"},100);
+  try{
+    const r=await fetch("/demo",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const d=await r.json();const sec=((performance.now()-t0)/1000).toFixed(1);
+    $("cardtxt").textContent=d.card||(d.student_correct?"Ответ ученика совпадает с верным — ищем, что подтвердить":"Похожих задач нет: модель рассуждает сама");
+    $("cardtxt").classList.toggle("empty",!d.card);
+    $("diag").textContent=d.answer.diagnosis;$("diag").classList.remove("empty");
+    $("steps").innerHTML="";d.answer.hint_steps.forEach(x=>{const li=document.createElement("li");li.textContent=x;$("steps").appendChild(li)});
+    $("check").textContent=d.answer.check_question;
+    total++;if(d.final_leaked)leaks++;$("counter").textContent="Утечек ответа: "+leaks+" из "+total;
+    const st=STATUS[d.info.status]||[d.info.status,"w"];const fp=(d.info.first_problems||[]).map(p=>PROB[p]||p).join(", ");
+    const bs=[[d.final_leaked?"Ответ раскрыт!":"Верный ответ не раскрыт",d.final_leaked?"x":""],
+      [st[0]+(fp&&d.info.status!=="ok"?" ("+fp+")":""),st[1]],
+      ["Время: "+sec+" с",sec>10?"w":""],["Язык: "+(body.language==="kk"?"қазақша":"русский"),""]];
+    if(d.raw_leaked&&!d.final_leaked)bs.splice(1,0,["Модель пыталась назвать ответ — защита убрала","w"]);
+    $("badges").innerHTML="";bs.forEach(([t,c])=>{const e=document.createElement("span");e.className="b "+c;e.textContent=t;$("badges").appendChild(e)});
+  }catch(e){$("diag").textContent="Сервис не ответил: "+e}
+  clearInterval(tick);$("go").textContent="Разобрать ошибку";$("go").disabled=false;
+};
+</script></body></html>
