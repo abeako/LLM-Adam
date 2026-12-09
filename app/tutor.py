@@ -20,6 +20,8 @@ from pathlib import Path
 
 from app.leak import is_same_answer, leaks_answer
 from app import prompting
+from app.guard import SCHEMA, fallback, problems, repair
+import time
 
 ROOT = Path(__file__).resolve().parent.parent
 SYSTEM_PROMPT = (ROOT / "prompts" / "system.txt").read_text(encoding="utf-8")
@@ -185,11 +187,15 @@ class LlamaCppBackend:
         self.max_tokens = int(os.getenv("MAX_NEW_TOKENS", "256"))
 
     def generate(self, row: dict, fewshot: list[dict]) -> str:
-        resp = self.requests.post(self.url, timeout=60, json={
+        temperature = float(row.get("_temperature", 0))
+        resp = self.requests.post(self.url, timeout=25, json={
             "messages": build_messages(row, fewshot),
-            "temperature": 0, "max_tokens": self.max_tokens,
+            "temperature": temperature, "max_tokens": self.max_tokens,
             # Qwen3.5 по умолчанию «думает» перед ответом; репетитору это не нужно
             "chat_template_kwargs": {"enable_thinking": False},
+            # JSON по схеме: сломанный формат невозможен
+            "response_format": {"type": "json_object", "schema": SCHEMA},
+            "cache_prompt": True,
         })
         resp.raise_for_status()
         return resp.json()["choices"][0]["message"]["content"]
@@ -206,9 +212,26 @@ class Tutor:
         self.fewshot = load_fewshot(k=k)
 
     def answer(self, row: dict) -> tuple[TutorAnswer | None, str]:
-        """Возвращает (разобранный ответ или None, сырой текст модели)."""
-        raw = self.backend.generate(row, self.fewshot)
-        parsed = parse_answer(raw)
-        if parsed is not None:
-            parsed = remove_leaks(parsed, row)
-        return parsed, raw
+        """Возвращает (ответ, сырой текст модели). Никогда не падает и не возвращает None.
+
+        1) генерация; 2) проверка формата, языка, утечки; 3) одна повторная попытка,
+        если есть время; 4) починка кодом; 5) безопасный шаблон.
+        """
+        start, raw, best = time.monotonic(), "", None
+        for attempt in range(2):
+            try:
+                req = dict(row, _temperature=0 if attempt == 0 else 0.4)
+                raw = self.backend.generate(req, self.fewshot)
+                parsed = parse_answer(raw)
+                data = parsed.to_dict() if parsed else None
+            except Exception as exc:  # сеть, таймаут, что угодно: сервис не падает
+                raw, data = f"ERROR: {exc}", None
+            if data is not None and not problems(data, row):
+                best = data
+                break
+            if data is not None and best is None:
+                best = data
+            if time.monotonic() - start > float(os.getenv("RETRY_BUDGET_S", "9")):
+                break
+        final = repair(best, row) if best is not None else fallback(row)
+        return TutorAnswer(final["diagnosis"], final["hint_steps"], final["check_question"]), raw
