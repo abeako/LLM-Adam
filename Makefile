@@ -1,7 +1,7 @@
 IMAGE ?= ai-tutor:dev
 PY ?= python3
 
-.PHONY: install bench serve docker-build docker-run docker-bench check
+.PHONY: install bench serve docker-build docker-run docker-bench check score
 
 install:            ## зависимости сервиса
 	$(PY) -m pip install -r requirements.txt
@@ -23,3 +23,6 @@ docker-bench:       ## прогнать бенч против запущенно
 
 check:              ## быстрая проверка, что всё на месте
 	$(PY) -m bench.run_bench --limit 5 --examples 1
+
+score:              ## самооценка kk/ru после bench или docker-bench: make score NAME=v1
+	$(PY) -m bench.score --name $(or $(NAME),run)
