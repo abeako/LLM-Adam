@@ -95,14 +95,38 @@ def build_messages(row: dict, fewshot: list[dict]) -> list[dict]:
 
 # ---------------------------------------------------------------- разбор ответа
 
+_STR = r'"((?:[^"\\]|\\.)*)"'
+
+
+def salvage(raw: str) -> dict | None:
+    """Ответ оборвался по времени: достаём законченные поля из недописанного JSON."""
+    def unq(x: str) -> str:
+        try:
+            return json.loads('"' + x + '"')
+        except json.JSONDecodeError:
+            return x
+    d = re.search(r'"diagnosis"\s*:\s*' + _STR, raw)
+    if not d:
+        return None
+    steps = []
+    h = re.search(r'"hint_steps"\s*:\s*\[(.*)', raw, flags=re.S)
+    if h:
+        body = h.group(1).split("]", 1)[0] if "]" in h.group(1) else h.group(1)
+        steps = [unq(x) for x in re.findall(_STR + r'\s*(?=,|\]|$)', body)]
+    c = re.search(r'"check_question"\s*:\s*' + _STR + r'\s*\}?', raw)
+    return {"diagnosis": unq(d.group(1)), "hint_steps": steps, "check_question": unq(c.group(1)) if c else ""}
+
+
 def parse_answer(raw: str) -> TutorAnswer | None:
     match = re.search(r"\{.*\}", raw, flags=re.S)
-    if not match:
-        return None
     try:
-        data = json.loads(match.group(0))
+        data = json.loads(match.group(0)) if match else None
     except json.JSONDecodeError:
-        return None
+        data = None
+    if data is None:
+        data = salvage(raw)
+        if data is None:
+            return None
     hints = data.get("hint_steps", [])
     if isinstance(hints, str):
         hints = [hints]
@@ -206,12 +230,11 @@ class LlamaCppBackend:
         }
         if os.getenv("JSON_SCHEMA", "1") == "1":  # JSON по схеме: сломанный формат невозможен
             body["response_format"] = {"type": "json_object", "schema": SCHEMA}
-        timeout = float(row.get("_timeout", 25))
-        # жёсткий потолок времени генерации на стороне llama-server: даже если клиент
-        # ушёл по таймауту, сервер не будет генерировать дальше и не займёт слот
-        body["t_max_predict_ms"] = int(max(timeout - 1, 1) * 1000)
+        budget = float(row.get("_timeout", 9))
+        body["stream"] = True
+        deadline = time.monotonic() + budget
         try:
-            resp = self.requests.post(self.url, timeout=timeout, json=body)
+            resp = self.requests.post(self.url, timeout=(3, 15), json=body, stream=True)
         except self.requests.ConnectionError:
             # llama-server перезапускается (см. entrypoint): ждём его до 8 с и пробуем ещё раз
             health = self.url.replace("/v1/chat/completions", "/health")
@@ -222,9 +245,28 @@ class LlamaCppBackend:
                         break
                 except self.requests.RequestException:
                     pass
-            resp = self.requests.post(self.url, timeout=timeout, json=body)
+            deadline = time.monotonic() + budget
+            resp = self.requests.post(self.url, timeout=(3, 15), json=body, stream=True)
         resp.raise_for_status()
-        return resp.json()["choices"][0]["message"]["content"]
+        # читаем поток токенов; по дедлайну закрываем соединение — llama-server
+        # сам прекращает генерацию, а недописанный JSON потом спасает salvage()
+        out = []
+        try:
+            for line in resp.iter_lines(decode_unicode=True):
+                if line and line.startswith("data: "):
+                    chunk = line[6:]
+                    if chunk.strip() == "[DONE]":
+                        break
+                    try:
+                        delta = json.loads(chunk)["choices"][0].get("delta", {})
+                    except (ValueError, KeyError, IndexError):
+                        continue
+                    out.append(delta.get("content") or "")
+                if time.monotonic() > deadline:
+                    break
+        finally:
+            resp.close()
+        return "".join(out)
 
 
 BACKENDS = {"rule": RuleBackend, "hf": HFBackend, "llamacpp": LlamaCppBackend}
@@ -252,10 +294,11 @@ class Tutor:
         for attempt in range(2):
             info["attempts"] = attempt + 1
             try:
-                left = float(os.getenv("TOTAL_BUDGET_S", "27")) - (time.monotonic() - start)
+                left = float(os.getenv("TOTAL_BUDGET_S", "20")) - (time.monotonic() - start)
                 if left < 3:
                     break
-                req = dict(row, _temperature=0 if attempt == 0 else 0.4, _timeout=min(25.0, left))
+                req = dict(row, _temperature=0 if attempt == 0 else 0.4,
+                           _timeout=min(float(os.getenv("GEN_BUDGET_S", "9")), left))
                 raw = self.backend.generate(req, self.fewshot)
                 parsed = parse_answer(raw)
                 data = parsed.to_dict() if parsed else None
@@ -269,7 +312,7 @@ class Tutor:
                 break
             if data is not None and best is None:
                 best = data
-            if time.monotonic() - start > float(os.getenv("RETRY_BUDGET_S", "9")):
+            if time.monotonic() - start > float(os.getenv("RETRY_BUDGET_S", "5")):
                 break
         if best is None:
             final, info["status"] = fallback(row), "fallback"
