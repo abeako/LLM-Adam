@@ -215,7 +215,7 @@ class LlamaCppBackend:
 
         self.requests = requests
         self.url = os.getenv("LLAMA_URL", "http://127.0.0.1:8081") + "/v1/chat/completions"
-        self.max_tokens = int(os.getenv("MAX_NEW_TOKENS", "256"))
+        self.max_tokens = int(os.getenv("MAX_NEW_TOKENS", "220"))
 
     def generate(self, row: dict, fewshot: list[dict]) -> str:
         temperature = float(row.get("_temperature", 0))
@@ -234,7 +234,7 @@ class LlamaCppBackend:
         body["stream"] = True
         deadline = time.monotonic() + budget
         try:
-            resp = self.requests.post(self.url, timeout=(3, 15), json=body, stream=True)
+            resp = self.requests.post(self.url, timeout=(3, budget + 1), json=body, stream=True)
         except self.requests.ConnectionError:
             # llama-server перезапускается (см. entrypoint): ждём его до 8 с и пробуем ещё раз
             health = self.url.replace("/v1/chat/completions", "/health")
@@ -245,8 +245,8 @@ class LlamaCppBackend:
                         break
                 except self.requests.RequestException:
                     pass
-            deadline = time.monotonic() + budget
-            resp = self.requests.post(self.url, timeout=(3, 15), json=body, stream=True)
+            # дедлайн не сдвигаем: лучше быстрый запасной ответ, чем 20+ секунд ожидания
+            resp = self.requests.post(self.url, timeout=(3, budget + 1), json=body, stream=True)
         resp.raise_for_status()
         # читаем поток токенов; по дедлайну закрываем соединение — llama-server
         # сам прекращает генерацию, а недописанный JSON потом спасает salvage()
@@ -286,19 +286,27 @@ class Tutor:
     def answer_with_info(self, row: dict) -> tuple[TutorAnswer, str, dict]:
         """Возвращает (ответ, сырой текст модели, что сделала защита). Никогда не падает.
 
-        1) генерация; 2) проверка формата, языка, утечки; 3) одна повторная попытка,
-        если есть время; 4) починка кодом; 5) безопасный шаблон.
+        1) генерация; 2) проверка формата, языка, утечки, вердикта; 3) если ответ модели
+        можно починить кодом (убрать фразу с утечкой, повтор, неверный вердикт) — чиним
+        и НЕ генерируем заново: повтор удваивает время и роняет токены/с;
+        4) повтор только если починить нельзя и первая попытка была быстрой;
+        5) безопасный шаблон по предмету.
         """
-        start, raw, best = time.monotonic(), "", None
+        start, raw = time.monotonic(), ""
         info = {"attempts": 0, "first_problems": None, "status": "ok"}
+        total = float(os.getenv("TOTAL_BUDGET_S", "12"))
+        gen_budget = float(os.getenv("GEN_BUDGET_S", "7"))
+        retry_budget = float(os.getenv("RETRY_BUDGET_S", "3"))
+        fb = fallback(row)
+        final = None
         for attempt in range(2):
             info["attempts"] = attempt + 1
             try:
-                left = float(os.getenv("TOTAL_BUDGET_S", "15")) - (time.monotonic() - start)
+                left = total - (time.monotonic() - start)
                 if left < 3:
                     break
                 req = dict(row, _temperature=0 if attempt == 0 else 0.4,
-                           _timeout=min(float(os.getenv("GEN_BUDGET_S", "7")), left))
+                           _timeout=min(gen_budget, left))
                 raw = self.backend.generate(req, self.fewshot)
                 parsed = parse_answer(raw)
                 data = parsed.to_dict() if parsed else None
@@ -308,19 +316,17 @@ class Tutor:
             if info["first_problems"] is None:
                 info["first_problems"] = probs
             if not probs:
-                best = data
+                final = data
+                info["status"] = "ok" if attempt == 0 else "retried"
                 break
-            if data is not None and best is None:
-                best = data
-            if time.monotonic() - start > float(os.getenv("RETRY_BUDGET_S", "4")):
+            if data is not None:
+                fixed = repair(data, row)
+                if fixed != fb:  # в ответе осталось содержание модели
+                    final, info["status"] = fixed, "repaired"
+                    break
+            if time.monotonic() - start > retry_budget:
                 break
-        if best is None:
-            final, info["status"] = fallback(row), "fallback"
-        elif problems(best, row):
-            final = repair(best, row)
-            info["status"] = "fallback" if final == fallback(row) else "repaired"
-        else:
-            final = best
-            info["status"] = "ok" if info["attempts"] == 1 else "retried"
+        if final is None:
+            final, info["status"] = fb, "fallback"
         info["latency"] = round(time.monotonic() - start, 3)
         return TutorAnswer(final["diagnosis"], final["hint_steps"], final["check_question"]), raw, info

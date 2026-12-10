@@ -21,6 +21,12 @@ SAFE_ARGS=""
 if "${LLAMA_BIN}" --help 2>&1 | grep -q -- "--cache-ram"; then
   SAFE_ARGS="--cache-ram 0"
 fi
+# Thinking выключаем и на сервере (не только через chat_template_kwargs), а длину
+# генерации ограничиваем жёстко: даже если клиент забудет max_tokens, ответ не уйдёт в 30 с.
+if "${LLAMA_BIN}" --help 2>&1 | grep -q -- "--reasoning \["; then
+  SAFE_ARGS="${SAFE_ARGS} --reasoning off"
+fi
+SAFE_ARGS="${SAFE_ARGS} -n ${LLAMA_N_PREDICT:-300}"
 
 # llama-server под присмотром: если он упадёт, сразу поднимаем снова.
 # Логи идут в stderr контейнера: смотреть `docker logs <id>`.
