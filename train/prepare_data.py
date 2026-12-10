@@ -26,7 +26,7 @@ from app.diagnose import card  # noqa: E402
 from app.prompting import build_messages, student_is_correct  # noqa: E402
 
 USE_CARD = os.getenv("TUTOR_CARD", "1") == "1"
-SIMILAR_SHARE = 0.7  # в 30% примеров прячем «похожую ошибку», чтобы модель думала сама
+SIMILAR_SHARE = 0.3  # v2: в 70% примеров прячем «похожую ошибку», чтобы модель думала сама
 _rng = random.Random(7)
 
 SEED = 42
