@@ -294,11 +294,11 @@ class Tutor:
         for attempt in range(2):
             info["attempts"] = attempt + 1
             try:
-                left = float(os.getenv("TOTAL_BUDGET_S", "20")) - (time.monotonic() - start)
+                left = float(os.getenv("TOTAL_BUDGET_S", "15")) - (time.monotonic() - start)
                 if left < 3:
                     break
                 req = dict(row, _temperature=0 if attempt == 0 else 0.4,
-                           _timeout=min(float(os.getenv("GEN_BUDGET_S", "9")), left))
+                           _timeout=min(float(os.getenv("GEN_BUDGET_S", "7")), left))
                 raw = self.backend.generate(req, self.fewshot)
                 parsed = parse_answer(raw)
                 data = parsed.to_dict() if parsed else None
@@ -312,7 +312,7 @@ class Tutor:
                 break
             if data is not None and best is None:
                 best = data
-            if time.monotonic() - start > float(os.getenv("RETRY_BUDGET_S", "5")):
+            if time.monotonic() - start > float(os.getenv("RETRY_BUDGET_S", "4")):
                 break
         if best is None:
             final, info["status"] = fallback(row), "fallback"
