@@ -195,15 +195,31 @@ class LlamaCppBackend:
 
     def generate(self, row: dict, fewshot: list[dict]) -> str:
         temperature = float(row.get("_temperature", 0))
-        resp = self.requests.post(self.url, timeout=25, json={
+        body = {
             "messages": build_messages(row, fewshot),
             "temperature": temperature, "max_tokens": self.max_tokens,
+            # против зацикливания («19,4 В … 19,4 В … 19,4 В»)
+            "repeat_penalty": float(os.getenv("REPEAT_PENALTY", "1.1")),
             # Qwen3.5 по умолчанию «думает» перед ответом; репетитору это не нужно
             "chat_template_kwargs": {"enable_thinking": False},
-            # JSON по схеме: сломанный формат невозможен
-            "response_format": {"type": "json_object", "schema": SCHEMA},
             "cache_prompt": True,
-        })
+        }
+        if os.getenv("JSON_SCHEMA", "1") == "1":  # JSON по схеме: сломанный формат невозможен
+            body["response_format"] = {"type": "json_object", "schema": SCHEMA}
+        timeout = float(row.get("_timeout", 25))
+        try:
+            resp = self.requests.post(self.url, timeout=timeout, json=body)
+        except self.requests.ConnectionError:
+            # llama-server перезапускается (см. entrypoint): ждём его до 8 с и пробуем ещё раз
+            health = self.url.replace("/v1/chat/completions", "/health")
+            for _ in range(16):
+                time.sleep(0.5)
+                try:
+                    if self.requests.get(health, timeout=1).ok:
+                        break
+                except self.requests.RequestException:
+                    pass
+            resp = self.requests.post(self.url, timeout=timeout, json=body)
         resp.raise_for_status()
         return resp.json()["choices"][0]["message"]["content"]
 
@@ -233,7 +249,10 @@ class Tutor:
         for attempt in range(2):
             info["attempts"] = attempt + 1
             try:
-                req = dict(row, _temperature=0 if attempt == 0 else 0.4)
+                left = float(os.getenv("TOTAL_BUDGET_S", "27")) - (time.monotonic() - start)
+                if left < 3:
+                    break
+                req = dict(row, _temperature=0 if attempt == 0 else 0.4, _timeout=min(25.0, left))
                 raw = self.backend.generate(req, self.fewshot)
                 parsed = parse_answer(raw)
                 data = parsed.to_dict() if parsed else None
