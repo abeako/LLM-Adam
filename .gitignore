@@ -7,3 +7,7 @@ models/*
 *.gguf
 *.safetensors
 data/sft/
+
+*.log
+reports/
+BENCH_REPORT.md
