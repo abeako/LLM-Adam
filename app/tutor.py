@@ -207,6 +207,9 @@ class LlamaCppBackend:
         if os.getenv("JSON_SCHEMA", "1") == "1":  # JSON по схеме: сломанный формат невозможен
             body["response_format"] = {"type": "json_object", "schema": SCHEMA}
         timeout = float(row.get("_timeout", 25))
+        # жёсткий потолок времени генерации на стороне llama-server: даже если клиент
+        # ушёл по таймауту, сервер не будет генерировать дальше и не займёт слот
+        body["t_max_predict_ms"] = int(max(timeout - 1, 1) * 1000)
         try:
             resp = self.requests.post(self.url, timeout=timeout, json=body)
         except self.requests.ConnectionError:

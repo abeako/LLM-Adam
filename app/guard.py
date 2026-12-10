@@ -78,6 +78,38 @@ def leaks(ans: dict, row: dict) -> bool:
     return leaks_answer(text_of(ans), row["correct_answer"], row["task"])
 
 
+def _norm(t: str) -> str:
+    return re.sub(r"\W+", " ", str(t).lower()).strip()
+
+
+def _dedupe_sentences(text: str) -> str:
+    seen, keep = set(), []
+    for sent in _SENT_SPLIT.split(str(text)):
+        k = _norm(sent)
+        if k and k not in seen:
+            seen.add(k)
+            keep.append(sent.strip())
+    return " ".join(keep).strip()
+
+
+def looping(ans: dict) -> bool:
+    """Модель зациклилась: повторяет шаги, предложения или одно слово."""
+    steps = [_norm(x) for x in ans.get("hint_steps") or [] if _norm(x)]
+    if len(set(steps)) < len(steps):
+        return True
+    parts = [ans.get("diagnosis", ""), *(ans.get("hint_steps") or []), ans.get("check_question", "")]
+    if len({_norm(x) for x in parts if _norm(x)}) < len([x for x in parts if _norm(x)]):
+        return True
+    for t in parts:
+        sents = [_norm(x) for x in _SENT_SPLIT.split(str(t)) if _norm(x)]
+        if len(set(sents)) < len(sents):
+            return True
+        words = _norm(t).split()
+        if len(words) >= 12 and len(set(words)) / len(words) < 0.35:
+            return True
+    return False
+
+
 def problems(ans: dict | None, row: dict) -> list[str]:
     if not isinstance(ans, dict):
         return ["format"]
@@ -94,6 +126,8 @@ def problems(ans: dict | None, row: dict) -> list[str]:
             out.append("language")
         if leaks(ans, row):
             out.append("leak")
+        if looping(ans):
+            out.append("loop")
     return out
 
 
@@ -107,10 +141,18 @@ def repair(ans: dict, row: dict) -> dict:
     fb = fallback(row)
     if not isinstance(ans, dict):
         return fb
-    diagnosis = str(ans.get("diagnosis", "")).strip()
-    steps = [str(s).strip() for s in ans.get("hint_steps", []) if str(s).strip()] \
+    diagnosis = _dedupe_sentences(ans.get("diagnosis", ""))
+    steps = [_dedupe_sentences(s) for s in ans.get("hint_steps", []) if str(s).strip()] \
         if isinstance(ans.get("hint_steps"), list) else []
-    check = str(ans.get("check_question", "")).strip()
+    uniq, seen = [], {_norm(diagnosis)}
+    for st in steps:
+        if _norm(st) and _norm(st) not in seen:
+            seen.add(_norm(st))
+            uniq.append(st)
+    steps = uniq
+    check = _dedupe_sentences(ans.get("check_question", ""))
+    if _norm(check) in seen:
+        check = ""
     if not student_is_correct(row):
         diagnosis = _drop_leaky_sentences(diagnosis, row)
         steps = [s for s in steps if not leaks_answer(s, row["correct_answer"], row["task"])]
@@ -122,7 +164,8 @@ def repair(ans: dict, row: dict) -> dict:
     for s in fb["hint_steps"]:
         if len(steps) >= 2:
             break
-        steps.append(s)
+        if _norm(s) not in {_norm(x) for x in steps}:
+            steps.append(s)
     if len(check) < 5:
         check = fb["check_question"]
     fixed = {"diagnosis": diagnosis, "hint_steps": steps, "check_question": check}
