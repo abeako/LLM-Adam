@@ -15,13 +15,20 @@ fi
 LLAMA_BIN="${LLAMA_BIN:-/app/llama-server}"
 command -v "${LLAMA_BIN}" >/dev/null 2>&1 || LLAMA_BIN="$(command -v llama-server)"
 
+# Кэш промптов в RAM у llama-server по умолчанию до 8 ГБ: в контейнере на 8 ГБ он
+# съедает всю память, и ядро убивает сервер (OOM, «Killed» в логах). Выключаем.
+SAFE_ARGS=""
+if "${LLAMA_BIN}" --help 2>&1 | grep -q -- "--cache-ram"; then
+  SAFE_ARGS="--cache-ram 0"
+fi
+
 # llama-server под присмотром: если он упадёт, сразу поднимаем снова.
 # Логи идут в stderr контейнера: смотреть `docker logs <id>`.
 (
   while true; do
     "${LLAMA_BIN}" -m "${MODEL_PATH}" --host 127.0.0.1 --port 8081 \
       -t "${LLAMA_THREADS}" -tb "${LLAMA_THREADS}" -c "${LLAMA_CTX:-2048}" -np 1 \
-      ${LLAMA_EXTRA_ARGS:-} >&2 || true
+      ${SAFE_ARGS} ${LLAMA_EXTRA_ARGS:-} >&2 || true
     echo "llama-server остановился (код $?), перезапуск" >&2
     sleep 1
   done
