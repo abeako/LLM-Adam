@@ -248,6 +248,10 @@ class LlamaCppBackend:
             # дедлайн не сдвигаем: лучше быстрый запасной ответ, чем 20+ секунд ожидания
             resp = self.requests.post(self.url, timeout=(3, budget + 1), json=body, stream=True)
         resp.raise_for_status()
+        # llama-server отдаёт поток как "text/event-stream" без charset, и requests тогда
+        # декодирует его как ISO-8859-1: кириллица превращается в «Ð¢Ñ…», проверка языка
+        # бракует каждый ответ, и уходит запасной шаблон. Явно ставим UTF-8.
+        resp.encoding = "utf-8"
         # читаем поток токенов; по дедлайну закрываем соединение — llama-server
         # сам прекращает генерацию, а недописанный JSON потом спасает salvage()
         out = []
